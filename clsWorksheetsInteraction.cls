@@ -115,13 +115,14 @@ Function FindAll(searchRng As Range, searchText As String, Optional ws As Worksh
     If ws Is Nothing Then Set ws = ActiveSheet
     
     With searchRng
-        Set c = .Find(searchText, LookIn:=xlValues)
+        Set c = .Find(What:=searchText, LookIn:=xlValues, LookAt:=xlWhole, MatchCase:=False)
         If Not c Is Nothing Then
             firstAddress = c.address
             Do
                 Debug.Print c.address
                 coll.Add c
                 Set c = .FindNext(c)
+                If c Is Nothing Then Exit Do
             Loop While Not c.address = firstAddress
         End If
     End With
@@ -218,6 +219,15 @@ Public Function setWorksheet(wsName As String, Optional myWB As Workbook, Option
     
     On Error GoTo Err_cantFindWS
     If myWB Is Nothing Then Set myWB = ActiveWorkbook
+    If myWB Is Nothing Then
+        Set myWB = DM_HostWorkbook()
+    ElseIf myWB.IsAddin Then
+        Set myWB = DM_HostWorkbook()
+    ElseIf StrComp(myWB.FullName, ThisWorkbook.FullName, vbTextCompare) = 0 Then
+        'Code is running from the add-in. Use the spreadsheet the user has open.
+        Set myWB = DM_HostWorkbook()
+    End If
+    If myWB Is Nothing Then GoTo Err_cantFindWS
     Set setWorksheet = myWB.Worksheets(wsName)
     
     On Error GoTo 0
@@ -679,44 +689,90 @@ End Function
 '    End If
 'End Function
 Function IsCellAddress(str As String) As Boolean
-    On Error Resume Next
-    IsCellAddress = Not IsError(Range(str).address)
-    On Error GoTo 0
+    IsCellAddress = (Len(LocalCellAddress(str)) > 0)
+End Function
+
+'Turns a WSData location into one local A1 address, such as $D$3.
+'Accepts K54, I_H!K54, and the text Excel returns from =CELL("address", I_H!K54),
+'including the workbook name. The workbook name is ignored so the same add-in
+'works after the file is copied or renamed. sheetName is the sheet inside that reference.
+Public Function LocalCellAddress(ByVal raw As String, Optional ByRef sheetName As String) As String
+    Dim s As String
+    Dim bang As Long
+    Dim addr As String
+    Dim sheetPart As String
+    Dim bracket As Long
+
+    sheetName = vbNullString
+    If IsError(raw) Then Exit Function
+    s = Trim$(CStr(raw))
+    If s = vbNullString Then Exit Function
+    If Left$(s, 1) = "=" Then s = Trim$(Mid$(s, 2))
+    If Left$(s, 2) = "$'" Then s = Mid$(s, 2)
+
+    bang = FindLastCharInStr(s, "!")
+    If bang > 0 Then
+        sheetPart = Left$(s, bang - 1)
+        addr = Mid$(s, bang + 1)
+        bracket = FindLastCharInStr(sheetPart, "]")
+        If bracket > 0 Then sheetPart = Mid$(sheetPart, bracket + 1)
+        If Left$(sheetPart, 1) = "'" Then sheetPart = Mid$(sheetPart, 2)
+        If Len(sheetPart) > 0 Then
+            If Right$(sheetPart, 1) = "'" Then sheetPart = Left$(sheetPart, Len(sheetPart) - 1)
+        End If
+        sheetPart = Replace(sheetPart, "''", "'")
+        sheetName = sheetPart
+    Else
+        addr = s
+    End If
+
+    addr = Replace(addr, "$", "")
+    If InStr(addr, ":") > 0 Then Exit Function
+    If Not IsSingleA1(addr) Then Exit Function
+    LocalCellAddress = "$" & addr
 End Function
 
 Function GetAddressWorksheetName(str As String) As String
-    Dim regex As Object
-    Dim match As Object
-    Dim lastExclaimation As Integer, lastBracket As Integer
-    Dim wsName As String
-    
-    If Not IsCellAddress(str) Then Exit Function
+    Dim sheetName As String
+    If Len(LocalCellAddress(str, sheetName)) = 0 Then Exit Function
+    GetAddressWorksheetName = sheetName
+End Function
 
-    lastExclaimation = FindLastCharInStr(str, "!")
-    If lastExclaimation = 0 Then Exit Function 'no worksheet name
-    
-    lastBracket = FindLastCharInStr(str, "]")
-    
-    wsName = Mid(str, lastBracket + 1, lastExclaimation - lastBracket - 1)
-    
-    If left(wsName, 1) = "'" Then
-        wsName = Mid(wsName, 2, Len(wsName) - 1)
-    End If
-    
-    If Right(wsName, 1) = "'" Then
-        wsName = Mid(wsName, 1, Len(wsName) - 1)
-    End If
-    
-    GetAddressWorksheetName = wsName
+Private Function IsSingleA1(ByVal addr As String) As Boolean
+    Dim i As Long
+    Dim letters As String
+    Dim digits As String
+    Dim ch As String
+    Dim colNum As Long
+    Dim rowNum As Long
+
+    addr = UCase$(Trim$(addr))
+    If addr = vbNullString Then Exit Function
+    i = 1
+    Do While i <= Len(addr)
+        ch = Mid$(addr, i, 1)
+        If ch < "A" Or ch > "Z" Then Exit Do
+        letters = letters & ch
+        i = i + 1
+    Loop
+    If Len(letters) < 1 Or Len(letters) > 3 Then Exit Function
+    digits = Mid$(addr, i)
+    If digits = vbNullString Then Exit Function
+    If Not IsNumeric(digits) Then Exit Function
+    If InStr(digits, ".") > 0 Then Exit Function
+    rowNum = CLng(digits)
+    For i = 1 To Len(letters)
+        colNum = colNum * 26 + (Asc(Mid$(letters, i, 1)) - Asc("A") + 1)
+    Next i
+    If colNum < 1 Or colNum > 16384 Then Exit Function
+    If rowNum < 1 Or rowNum > 1048576 Then Exit Function
+    IsSingleA1 = True
 End Function
 
 Function FindLastCharInStr(str As String, findChar As String) As Long
     Dim i As Long
 
-    ' Initialize the function to return 0 if no '!' is found
-    FindLastExclamation = 0
-
-    ' Loop through the string backwards
+    FindLastCharInStr = 0
     For i = Len(str) To 1 Step -1
         If Mid(str, i, 1) = findChar Then
             FindLastCharInStr = i
@@ -724,3 +780,4 @@ Function FindLastCharInStr(str As String, findChar As String) As Long
         End If
     Next i
 End Function
+

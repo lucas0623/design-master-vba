@@ -37,6 +37,7 @@ Private strCount As String, countPDF As Long
 Private countSucessful As Long, countTotal As Long 'count how many rows of data are sucessfully transferred.
 
 Private isMissingKey As Boolean
+Private mRunProblems As String
 
 'For time checking and efficiency study
 Private startTime_Initialize As Double, endTime_Initialize As Double, totalTime_Initialize As Double
@@ -64,7 +65,7 @@ End Property
 Public Function Main(Optional summarySheet As Worksheet) As Integer
     Dim i As Long, ret As Integer
     
-    'On Error GoTo ExitFunc:
+    On Error GoTo Unexpected
     Application.Calculation = xlCalculationManual
     Application.ScreenUpdating = False
     Application.FormatStaleValues = False
@@ -85,8 +86,8 @@ Public Function Main(Optional summarySheet As Worksheet) As Integer
     startTime = Timer
     ret = ReadSummaryDataToDF
     If Not ret = 0 Then
-        g_log.WriteLog "No Data is Found in the Summary Sheet."
-        mTerminateMessageMain = "No Data is Found in the Summary Sheet. Please check if there are column tags in the first row of the Summary Sheet"
+        StopWithHelp "No data rows were read from the summary sheet.", _
+            "Row 1 must contain the column headers, including targetWS. Select data rows below that header. The row directly used as the header row is row 1, and the selected rows are the records to transfer."
         GoTo ExitFunc
     End If
     endTime = Timer
@@ -148,11 +149,60 @@ Public Function Main(Optional summarySheet As Worksheet) As Integer
     DisplayTimeUsed
     
     mCompleteMessageAddition = countSucessful & " out of " & countTotal & " number of worksheets' data are sucessfully transferred."
+    If mRunProblems <> vbNullString Then
+        If Len(mRunProblems) > 1200 Then mRunProblems = left$(mRunProblems, 1200) & vbCrLf & "(See View Log for the rest.)"
+        mCompleteMessageAddition = mCompleteMessageAddition & vbCrLf & vbCrLf & "Some items were skipped:" & vbCrLf & mRunProblems & "The same notes are in the log. Use Design Master 4.2 > View Log."
+    End If
     Exit Function
 ExitFunc:
+    RestoreExcelState
     Main = -1
-    If mTerminateMessageMain = vbNullString Then mTerminateMessageMain = "Unexpected Error in 'SummaryToWS.Main'"
+    If mTerminateMessageMain = vbNullString Then
+        mTerminateMessageMain = "Put Data stopped before it could finish." & vbCrLf & vbCrLf & _
+            "How to fix:" & vbCrLf & "Use Design Master 4.2 > View Log and read the last PROBLEM line."
+    End If
+    Exit Function
+Unexpected:
+    Dim errNum As Long
+    Dim errDesc As String
+    errNum = Err.Number
+    errDesc = Err.Description
+    RestoreExcelState
+    On Error Resume Next
+    g_log.WriteLog "PROBLEM: Excel error " & errNum & ": " & errDesc
+    g_log.WriteLog "HOW TO FIX: Read the log lines above this error. Check the sheet name, the row 1 headers, and the cell address named in WSData."
+    On Error GoTo 0
+    mTerminateMessageMain = "Put Data stopped because Excel reported: " & errDesc & " (" & errNum & ")." & vbCrLf & vbCrLf & _
+        "How to fix:" & vbCrLf & _
+        "1. Use Design Master 4.2 > View Log and read the last PROBLEM line." & vbCrLf & _
+        "2. If a cell is named, open it and fix an error such as #REF!, #DIV/0!, #N/A, or #VALUE!." & vbCrLf & _
+        "3. If a sheet is named, make the sheet tab match that name exactly." & vbCrLf & _
+        "4. Run Put Data again."
+    Main = -1
 End Function
+
+Private Sub RestoreExcelState()
+    Application.ScreenUpdating = True
+    Application.Calculation = xlAutomatic
+    Application.FormatStaleValues = True
+    Application.StatusBar = False
+End Sub
+
+Private Sub StopWithHelp(ByVal problem As String, ByVal howToFix As String)
+    On Error Resume Next
+    g_log.WriteLog "PROBLEM: " & problem
+    g_log.WriteLog "HOW TO FIX: " & howToFix
+    On Error GoTo 0
+    mTerminateMessageMain = problem & vbCrLf & vbCrLf & "How to fix:" & vbCrLf & howToFix
+End Sub
+
+Private Sub NoteProblem(ByVal problem As String, ByVal howToFix As String)
+    On Error Resume Next
+    g_log.WriteLog "PROBLEM: " & problem
+    g_log.WriteLog "HOW TO FIX: " & howToFix
+    On Error GoTo 0
+    mRunProblems = mRunProblems & problem & vbCrLf & "How to fix: " & howToFix & vbCrLf & vbCrLf
+End Sub
 
 Private Function Initialize(Optional summarySheet As Worksheet) As Integer
     'On Error GoTo ExitFunc:
@@ -172,7 +222,8 @@ Private Function Initialize(Optional summarySheet As Worksheet) As Integer
     If dataWS Is Nothing Then
         Dim oper As New InitializeWorkbook
         oper.InitializeWSData ("WSData")
-        mTerminateMessageMain = "No WSData Information! Please input target design worksheet input/output data in the 'WSData' Sheet!"
+        StopWithHelp "This workbook has no WSData sheet, so Put Data does not know which design cells to use.", _
+            "On the Design Master 4.2 tab, click Set Up Workbook. Then, in WSData row 1, type each design sheet name. In column A of the header row type rRow_tarWSData. Under each name, list the input name, its cell address, the output name, and its cell address."
         GoTo ExitFunc:
     End If
     
@@ -181,7 +232,8 @@ Private Function Initialize(Optional summarySheet As Worksheet) As Integer
     If summarySheet Is Nothing Then Set sumWS = ActiveSheet
     Set coll = wsInteract.FindAll(sumWS.rows(1), "targetWS")
     If coll.count = 0 Then
-        mTerminateMessageMain = "Cannot Find any 'targetWS' tag in the first row of the summary sheet. Please check!"
+        StopWithHelp "Row 1 of '" & sumWS.Name & "' has no targetWS label.", _
+            "In row 1, type targetWS in the column that names the design worksheet for each record. Capitalisation does not matter. Each data row in that column must contain a design sheet name from WSData row 1, or a group name from DesignWsGroupData."
         Initialize = -1
         Exit Function
     End If
@@ -194,6 +246,18 @@ End Function
 
 Private Function GetUserInput() As Integer
     Dim ret As Integer
+    
+    If gPresetRange <> vbNullString Then
+        Dim preset As String
+        preset = gPresetRange
+        gPresetRange = vbNullString
+        isBoldedOnly = False
+        isOutputPDF = False
+        isIncludePrefix = False
+        fRow_summary = sumWS.Range(preset).row
+        lRow_summary = sumWS.Range(preset).rows.count + fRow_summary - 1
+        Exit Function
+    End If
     
     'Create user form for getting user input range
     Dim form As UFBasic
@@ -265,6 +329,7 @@ End Function
 Private Function LoadUserInput(cbIsBoldedOnly As msForms.checkbox, _
                                 cbIsOutputPDF As msForms.checkbox, cbIsIncludePrefix As msForms.checkbox) As Integer
     Dim propGrpName As String
+    Dim ret As Integer
     
     propGrpName = sumWS.Name & mOperName
     '1.Check if there is existing save. If yes, try loading the data
@@ -313,7 +378,8 @@ Function ReadDesignWorksheetIOData() As Long
     g_log.WriteLog "Start reading design worksheets' Input/Output Data..."
     Set ws = wsInteract.setWorksheet("WSData", isSkipErr:=True)
     If ws Is Nothing Then
-        mTerminateMessageMain = "Error: Cannot find the sheet 'WSData' that contains the information of input/output data for all design worksheets."
+        StopWithHelp "The sheet WSData is missing, so the design cell addresses cannot be read.", _
+            "Click Set Up Workbook on the Design Master 4.2 tab, then fill WSData. Row 1 holds each design sheet name. Column A of the header row must say rRow_tarWSData."
         GoTo ExitFunc
     End If
     
@@ -321,14 +387,16 @@ Function ReadDesignWorksheetIOData() As Long
     nonEmptyCells = wsInteract.FindNonEmptyCell(ws.rows(1))
     
     If Not genFuncs.isInitialised(nonEmptyCells) Then
-        mTerminateMessageMain = "Error: Cannot find any design worksheet name in the first row of the 'WSData' worksheet."
+        StopWithHelp "Row 1 of WSData has no design worksheet name.", _
+            "In WSData row 1, type the design sheet name above its four columns, for example Cantilever Wall. Under it, put the input names and cell addresses, then the output names and cell addresses."
         GoTo ExitFunc
     End If
     
     ' Find the text 'rRow_tarWSData' in the first row
     refRow = wsInteract.getLocVar(ws, "rRow_tarWSData", False, isMustMatch:=False)
     If refRow = -1 Then
-        mTerminateMessageMain = "Error: Cannot find the row tag 'rRow_tarWSData' in the first column of the 'WSData' worksheet."
+        StopWithHelp "WSData column A has no label rRow_tarWSData.", _
+            "Find the WSData header row that says Design Input, Location, Design Output, Location. In column A of that row, type rRow_tarWSData. The input and output names must start on the next row."
         GoTo ExitFunc
     End If
     
@@ -376,16 +444,21 @@ Function ReadSingleDesignWorksheetData(refCell As Range, refRow As Long) As Desi
     For i = fRow To lRow
 
         key = ws.Cells(i, rCol).value
-        value = ws.Cells(i, rCol + 1).value
+        value = CellAddressText(ws.Cells(i, rCol + 1))
         
         If value = vbNullString Then GoTo NextIteration1
-        If Not wsInteract.IsCellAddress(value) Then
+        tempStr = vbNullString
+        value = wsInteract.LocalCellAddress(value, tempStr)
+        If value = vbNullString Then
             g_log.RaiseWarning "Cell Address invalid. Worksheet Name: " & designObject.Name & ". Input: " & key & ".", InvalidAddress
+            NoteProblem "Input '" & key & "' on '" & designObject.Name & "' has an address that is not a cell (" & CellAddressText(ws.Cells(i, rCol + 1)) & ").", _
+                "In WSData, next to '" & key & "', type one cell such as H11, or use =CELL(""address"", " & designObject.Name & "!H11). A range is not accepted."
             GoTo NextIteration1
         End If
-        tempStr = wsInteract.GetAddressWorksheetName(value)
-        If Not tempStr = vbNullString And Not tempStr = designObject.Name Then
+        If Not tempStr = vbNullString And StrComp(tempStr, designObject.Name, vbTextCompare) <> 0 Then
             g_log.RaiseWarning "Cell Address invalid: Worksheet Name Not Match. Worksheet Name: " & designObject.Name & ". Input: " & key & ".", InvalidAddress
+            NoteProblem "Input '" & key & "' points at sheet '" & tempStr & "', but this WSData block is for '" & designObject.Name & "'.", _
+                "Point the address at a cell on '" & designObject.Name & "', or change the name in WSData row 1 so it matches the sheet tab."
             GoTo NextIteration1
         End If
         
@@ -401,18 +474,23 @@ NextIteration1:
     lRow = wsInteract.FindLastRow(refRow, rCol + 2, ws)
     For i = fRow To lRow
         key = ws.Cells(i, rCol + 2).value
-        value = ws.Cells(i, rCol + 3).value
+        value = CellAddressText(ws.Cells(i, rCol + 3))
         
         If value = vbNullString Then GoTo NextIteration2
         
-        If Not wsInteract.IsCellAddress(value) Then
+        tempStr = vbNullString
+        value = wsInteract.LocalCellAddress(value, tempStr)
+        If value = vbNullString Then
             g_log.RaiseWarning "Cell Address invalid. Worksheet Name: " & designObject.Name & ". Output: " & key & ".", InvalidAddress
+            NoteProblem "Output '" & key & "' on '" & designObject.Name & "' has an address that is not a cell (" & CellAddressText(ws.Cells(i, rCol + 3)) & ").", _
+                "In WSData, next to the output '" & key & "', type one cell such as K54, or use =CELL(""address"", " & designObject.Name & "!K54)."
             GoTo NextIteration2
         End If
         
-        tempStr = wsInteract.GetAddressWorksheetName(value)
-        If Not tempStr = vbNullString And Not tempStr = designObject.Name Then
+        If Not tempStr = vbNullString And StrComp(tempStr, designObject.Name, vbTextCompare) <> 0 Then
             g_log.RaiseWarning "Cell Address invalid: Worksheet Name Not Match. Worksheet Name: " & designObject.Name & ". Input: " & key & ".", InvalidAddress
+            NoteProblem "Output '" & key & "' points at sheet '" & tempStr & "', but this WSData block is for '" & designObject.Name & "'.", _
+                "Point the address at a cell on '" & designObject.Name & "'."
             GoTo NextIteration2
         End If
         
@@ -446,7 +524,12 @@ Private Function FormColumnTags() As Integer
             If Not targetWsTags.Exists(colTag.Name) Then targetWsTags.Add colTag.Name, colTag
         Else
             colTag.isOutputTag = True
-            If Not columnTags.Exists(colTag.Name) Then columnTags.Add colTag.Name, colTag
+            If columnTags.Exists(colTag.Name) Then
+                NoteProblem "Row 1 of '" & sumWS.Name & "' has more than one header named '" & colTag.Name & "'.", _
+                    "Rename one of those headers. Put Data uses only the left-most column with that name."
+            Else
+                columnTags.Add colTag.Name, colTag
+            End If
         End If
         colTag.colNumInDF = df_sum.columnNum(colTag.Name)
     Next
@@ -480,8 +563,13 @@ End Function
 Private Function ReadDesignGroupData() As Long
     Dim ws As Worksheet
     
-    Set ws = Worksheets("DesignWsGroupData")
     Set designWsGroups = CreateObject("Scripting.Dictionary")
+    Set ws = designGroupWS
+    If ws Is Nothing Then
+        g_log.WriteLog "PROBLEM: This workbook has no sheet named DesignWsGroupData."
+        g_log.WriteLog "HOW TO FIX: Single design sheets named in WSData row 1 still run. To use a group, insert a sheet named exactly DesignWsGroupData. Put rRow in column A. Put each group name in row 1. Under that name, list the design worksheet and map each WSData tag to a summary header. Use - as the summary tag to skip a field."
+        Exit Function
+    End If
 
     Dim refRow As Long
     Dim col As Long
@@ -494,15 +582,17 @@ Private Function ReadDesignGroupData() As Long
     nonEmptyCells = wsInteract.FindNonEmptyCell(ws.rows(1))
     
     If Not genFuncs.isInitialised(nonEmptyCells) Then
-        'Write log
-        GoTo ExitFunc
+        g_log.WriteLog "PROBLEM: DesignWsGroupData row 1 has no group name."
+        g_log.WriteLog "HOW TO FIX: Type the group name in row 1, for example in B1. Do not reuse a design sheet name unless you also list that sheet's tags under the group. Put rRow in column A."
+        Exit Function
     End If
     
     ' Find the text 'rRow' in the first row
     refRow = wsInteract.getLocVar(ws, "rRow", False, isMustMatch:=False)
     If refRow = -1 Then
-        'Write log
-        GoTo ExitFunc
+        g_log.WriteLog "PROBLEM: DesignWsGroupData column A has no label rRow."
+        g_log.WriteLog "HOW TO FIX: In column A, on the row above the first design-worksheet row, type rRow. The group names stay in row 1."
+        Exit Function
     End If
     
     
@@ -514,14 +604,19 @@ Private Function ReadDesignGroupData() As Long
             If designGroup Is Nothing Then
                 'mTerminateMessageMain = "Check 'DesignWsGroupData' input! Some errors are found in the cells. The macro will be terminated."
                 g_log.RaiseWarning "Fail to Read data of the design worksheet group '" & nonEmptyCells(i).value & "' Data. Record Skip.", unexpectedResult
-                GoTo ExitFunc
+                NoteProblem "The design group '" & nonEmptyCells(i).value & "' on DesignWsGroupData could not be read.", _
+                    "Under that group name, the Design Ws IO Tag column must be text, not an error. The design worksheet name must match a name in WSData row 1."
+                GoTo NextGroup
             End If
             
             designWsGroups.Add designGroup.Name, designGroup
             
         Else
             g_log.RaiseWarning "Duplicate Design Worksheet Group in 'DesignWsGroupData'. Only the first sheet is considered.", duplicateDesignWorksheet 'Raise Warning
+            NoteProblem "DesignWsGroupData lists the group '" & nonEmptyCells(i).value & "' more than once.", _
+                "Keep one block for that group name and delete the duplicate. Only the first block is used."
         End If
+NextGroup:
     Next i
     Exit Function
 ExitFunc:
@@ -603,17 +698,18 @@ Private Function TransferDataFromSummary() As Integer
     numRows = df_sum.CountRows
     For i = 1 To numRows
         If Not activeRows(i) Then GoTo NextIteration
-        g_log.WriteLog "Current Row: " & i + fRow_summary
+        g_log.WriteLog "Current Row: " & (fRow_summary + i - 1)
         Application.StatusBar = "Transferring " & i & "/" & numRows & " rows of data"
         For Each key In targetWsTags
             Set targetWsTag = targetWsTags(key)
-            wsName = df_sum.idata(i, targetWsTag.colNumInDF)
+            wsName = CStr(df_sum.idata(i, targetWsTag.colNumInDF))
             'Check if worksheets exists in WSData
             If wsName = vbNullString Or wsName = "-" Then GoTo NextWorksheet
             countTotal = countTotal + 1
             
             If (Not designWorksheetsIO.Exists(wsName)) And (Not designWsGroups.Exists(wsName)) Then
-                g_log.WriteLog "  Cannot Find Design Worksheet: '" & wsName & "' Input/Output Data in 'WSData' Sheet."
+                NoteProblem "Row " & (fRow_summary + i - 1) & " points at '" & wsName & "', which is not a design sheet or a design group.", _
+                    "Either type that name in WSData row 1 and list its inputs and outputs, or add a group with that name on DesignWsGroupData. The name must match the sheet tab when it is a single design sheet."
                 GoTo NextWorksheet
             End If
             
@@ -621,12 +717,20 @@ Private Function TransferDataFromSummary() As Integer
             If designWsGroups.Exists(wsName) Then
                 g_log.WriteLog "  Design Worksheets Group: '" & wsName & "'."
                 Set designGroup = designWsGroups(wsName)
+                If designGroup.TagsRelationships.count = 0 Then
+                    NoteProblem "Row " & (fRow_summary + i - 1) & " uses '" & wsName & "', and DesignWsGroupData has a group with that name, but the group lists no design worksheets.", _
+                        "Under '" & wsName & "' on DesignWsGroupData, add the design worksheet name, whether to print, each WSData tag, and the matching summary header. Use - as the summary tag to skip a field. If '" & wsName & "' should run as one sheet from WSData, rename the group so it is not the same as the targetWS value."
+                    GoTo NextWorksheet
+                End If
+                Dim groupOk As Boolean
+                groupOk = True
                 For Each tagsRelation In designGroup.TagsRelationships
                     g_log.WriteLog "    Design Worksheets: '" & tagsRelation.Name & "'."
                     Set targetWs = designWorksheetsIO(tagsRelation.Name)
                     ret = TransferSingleDesignWorksheetData(targetWs, i, tagsRelation)
+                    If Not ret = 0 Then groupOk = False
                 Next
-                If ret = 0 Then countSucessful = countSucessful + 1
+                If groupOk Then countSucessful = countSucessful + 1
                 GoTo NextWorksheet
             End If
             
@@ -663,33 +767,33 @@ Private Function TransferSingleDesignWorksheetData(targetWsIO As DesignWsIO, dfR
         
         'assign default value if tagsRelation's default input is used, otherwise use the value in
         If Not tagsRelation Is Nothing Then
-            If tagsRelation.isDefaultInput(key) Then
-                val = tagsRelation.defaultInput(key)
-                g_log.WriteLog "     Input Tag: '" & key & "'; default value: " & val
-                If Not targetWs.Range(WsInputs(tag_Ws)).value2 = val Then
-                    targetWs.Range(WsInputs(tag_Ws)) = val
-                End If
+            If Not tagsRelation.tagRelation.Exists(key) Then
+                NoteProblem "The design group has no row for input '" & key & "' on '" & targetWsIO.Name & "'.", _
+                    "On DesignWsGroupData, under that worksheet, add a row whose Design Ws IO Tag is '" & key & "'. Set Summary Tag to the summary header, or to - to leave the design cell unchanged."
                 GoTo NextKey
             End If
-        End If
-        
-        'Find summary tag
-        If tagsRelation Is Nothing Then
-            tag_Summary = key
-        Else
+            If tagsRelation.isDefaultInput(key) Then
+                val = tagsRelation.defaultInput(key)
+                g_log.WriteLog "     Input Tag: '" & key & "'; default value: " & SafeText(val)
+                TryWriteInput targetWs, CStr(WsInputs(tag_Ws)), val, CStr(key)
+                GoTo NextKey
+            End If
             tag_Summary = tagsRelation.tagRelation(key)
+        Else
+            tag_Summary = key
         End If
         
         'move data from dataframe to worksheet
         If columnTags.Exists(tag_Summary) Then
         
             val = df_sum.idata(dfRowNum, columnTags(tag_Summary).colNumInDF)
-            g_log.WriteLog "     Input Tag: '" & key & ":" & tag_Summary & "'; value: " & val
-            If Not targetWs.Range(WsInputs(tag_Ws)).value2 = val Then
-                targetWs.Range(WsInputs(tag_Ws)) = val
-            End If
+            g_log.WriteLog "     Input Tag: '" & key & ":" & tag_Summary & "'; value: " & SafeText(val)
+            If Not TryWriteInput(targetWs, CStr(WsInputs(tag_Ws)), val, CStr(key)) Then GoTo NextKey
         Else
-            If Not tag_Summary = "-" Then g_log.WriteLog "     Cannot find Input Tag in the summary sheet: '" & tag_Summary & "';"
+            If Not tag_Summary = "-" Then
+                NoteProblem "Input '" & key & "' looks for summary header '" & tag_Summary & "', but row 1 of '" & sumWS.Name & "' does not have that header.", _
+                    "Add that header in row 1, or on DesignWsGroupData set the Summary Tag for '" & key & "' to - if this input should be left unchanged."
+            End If
         End If
 NextKey:
     Next key
@@ -706,19 +810,27 @@ NextKey:
         tag_Ws = key
         If tagsRelation Is Nothing Then
             tag_Summary = key
+        ElseIf Not tagsRelation.tagRelation.Exists(key) Then
+            NoteProblem "The design group has no row for output '" & key & "' on '" & targetWsIO.Name & "'.", _
+                "On DesignWsGroupData, add a row whose Design Ws IO Tag is '" & key & "' and whose Summary Tag is the summary header that should receive this result, or - to skip it."
+            GoTo NextOutput
         Else
             tag_Summary = tagsRelation.tagRelation(key)
         End If
         If columnTags.Exists(tag_Summary) Then
-            val = targetWs.Range(WsOutputs(tag_Ws))
-            g_log.WriteLog "     Output Tag: '" & key & ":" & tag_Summary & "'; value: " & CStr(val)
+            If Not TryReadOutput(targetWs, CStr(WsOutputs(tag_Ws)), CStr(key), val) Then GoTo NextOutput
+            g_log.WriteLog "     Output Tag: '" & key & ":" & tag_Summary & "'; value: " & SafeText(val)
             df_sum.idata(dfRowNum, columnTags(tag_Summary).colNumInDF) = val
             If Not activeOutputCols.Exists(tag_Summary) Then
                 activeOutputCols.Add tag_Summary, columnTags(tag_Summary)
             End If
         Else
-            If Not tag_Summary = "-" Then g_log.WriteLog "     Cannot find Output Tag in the summary sheet: '" & tag_Summary & "';"
+            If Not tag_Summary = "-" Then
+                NoteProblem "Output '" & key & "' looks for summary header '" & tag_Summary & "', but row 1 of '" & sumWS.Name & "' does not have that header.", _
+                    "Add a row 1 header with that exact name so the result can be written back, or set the Summary Tag to - on DesignWsGroupData to skip it."
+            End If
         End If
+NextOutput:
     Next key
     
     endTime_ReadData = Timer
@@ -752,6 +864,57 @@ NextKey:
 ExitFunc:
     TransferSingleDesignWorksheetData = -1
     g_log.RaiseWarning "   No Worksheet '" & targetWsIO.Name & "' is Found in the workbook. Skip this worksheet.", NoWorksheetFoundInWorkbook
+    NoteProblem "The design sheet '" & targetWsIO.Name & "' is listed in WSData but there is no sheet with that tab name.", _
+        "Rename the sheet tab to '" & targetWsIO.Name & "', or change the name in WSData row 1 and in the summary targetWS column so they all match."
+End Function
+
+Private Function CellAddressText(ByVal cell As Range) As String
+    If cell Is Nothing Then Exit Function
+    If IsError(cell.value) Then
+        CellAddressText = "(Excel error)"
+        Exit Function
+    End If
+    If IsEmpty(cell.value) Or IsNull(cell.value) Then Exit Function
+    CellAddressText = CStr(cell.value)
+End Function
+
+Private Function SafeText(ByVal v As Variant) As String
+    If IsError(v) Then
+        SafeText = "(Excel error)"
+    ElseIf IsEmpty(v) Or IsNull(v) Then
+        SafeText = "(blank)"
+    Else
+        SafeText = CStr(v)
+    End If
+End Function
+
+Private Function TryWriteInput(ByVal ws As Worksheet, ByVal addr As String, ByVal val As Variant, ByVal tagName As String) As Boolean
+    On Error GoTo Fail
+    ws.Range(addr).value = val
+    TryWriteInput = True
+    Exit Function
+Fail:
+    NoteProblem "Could not write input '" & tagName & "' into " & ws.Name & "!" & addr & ". Excel said: " & Err.Description, _
+        "In WSData, the address for '" & tagName & "' must be one unlocked cell on " & ws.Name & ". If the sheet is protected, unprotect it. Then run Put Data again."
+    TryWriteInput = False
+End Function
+
+Private Function TryReadOutput(ByVal ws As Worksheet, ByVal addr As String, ByVal tagName As String, ByRef outVal As Variant) As Boolean
+    On Error GoTo Fail
+    outVal = ws.Range(addr).value
+    On Error GoTo 0
+    If IsError(outVal) Then
+        NoteProblem "Output '" & tagName & "' on " & ws.Name & "!" & addr & " is an Excel error.", _
+            "Open " & ws.Name & ", select " & addr & ", and fix the formula (#REF!, #DIV/0!, #N/A, or #VALUE!). This output is skipped. Other outputs are still written back."
+        TryReadOutput = False
+        Exit Function
+    End If
+    TryReadOutput = True
+    Exit Function
+Fail:
+    NoteProblem "Could not read output '" & tagName & "' from " & ws.Name & "!" & addr & ". Excel said: " & Err.Description, _
+        "In WSData, the address next to output '" & tagName & "' must be one cell on " & ws.Name & ", such as K54. The sheet must not be protected."
+    TryReadOutput = False
 End Function
 
 Private Function TransferDesignGroupData(designGroup As DesignWsGroup) As Integer
@@ -824,5 +987,6 @@ Private Sub DisplayTimeUsed()
     Debug.Print "Sum of Above for Checking " & Format(totalTime_WriteData + totalTime_Cal + totalTime_ReadData, "0.00") & " seconds"
     
 End Sub
+
 
 

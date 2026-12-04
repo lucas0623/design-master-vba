@@ -28,12 +28,13 @@ Sub InitializeDataJoint(sheetName As String)
     Dim wb As Workbook
     
     ' Reference the current workbook
-    Set wb = ActiveWorkbook
+    Set wb = DesignBook()
+    If wb Is Nothing Then Exit Sub
     Debug.Print "This Workbook Name: " & wb.Name
     
     ' Check if the worksheet exists, if not, create it
     If Not WorksheetExists(sheetName) Then
-        Set ws = wb.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.count))
         ws.Name = sheetName
     Else
         Exit Sub
@@ -68,11 +69,12 @@ Sub InitializeDataJointConn(sheetName As String)
     Dim wb As Workbook
     
     ' Reference the current workbook
-    Set wb = ActiveWorkbook
+    Set wb = DesignBook()
+    If wb Is Nothing Then Exit Sub
     
     ' Check if the worksheet exists, if not, create it
     If Not WorksheetExists(sheetName) Then
-        Set ws = wb.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.count))
         ws.Name = sheetName
     Else
         Exit Sub
@@ -110,11 +112,12 @@ Sub InitializeDataFrame(sheetName As String)
     Dim wb As Workbook
     
     ' Reference the current workbook
-    Set wb = ActiveWorkbook
+    Set wb = DesignBook()
+    If wb Is Nothing Then Exit Sub
     
     ' Check if the worksheet exists, if not, create it
     If Not WorksheetExists(sheetName) Then
-        Set ws = wb.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.count))
         ws.Name = sheetName
     Else
         Exit Sub
@@ -153,11 +156,12 @@ Sub InitializeDataFrameForce(sheetName As String)
     Dim wb As Workbook
     
     ' Reference the current workbook
-    Set wb = ActiveWorkbook
+    Set wb = DesignBook()
+    If wb Is Nothing Then Exit Sub
     
     ' Check if the worksheet exists, if not, create it
     If Not WorksheetExists(sheetName) Then
-        Set ws = wb.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.count))
         ws.Name = sheetName
     Else
         Exit Sub
@@ -215,7 +219,8 @@ Sub InitializeDataMemberList(sheetName As String)
     ' Check if the worksheet exists
     If Not WorksheetExists(sheetName) Then
         ' Add the worksheet if it does not exist
-        Set ws = ActiveWorkbook.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = AddSheetOnDesignBook()
+        If ws Is Nothing Then Exit Sub
         ws.Name = sheetName
     Else
         Exit Sub
@@ -260,7 +265,8 @@ Sub InitializeWSData(sheetName As String)
     ' Check if the worksheet exists
     If Not WorksheetExists(sheetName) Then
         ' Add the worksheet if it does not exist
-        Set ws = ActiveWorkbook.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = AddSheetOnDesignBook()
+        If ws Is Nothing Then Exit Sub
         ws.Name = sheetName
     Else
         Exit Sub
@@ -310,8 +316,8 @@ Sub InitializeWSData(sheetName As String)
         .Range("B1:I1").HorizontalAlignment = xlCenterAcrossSelection
 
         ' Color columns B:I, except for row 2
-        .Range("B3:I50").Interior.Color = RGB(221, 235, 547)
-        .Range("B1:I1").Interior.Color = RGB(221, 235, 547)
+        .Range("B3:I50").Interior.Color = RGB(221, 235, 247)
+        .Range("B1:I1").Interior.Color = RGB(221, 235, 247)
         .Columns("B:I").AutoFit
         
         .Columns("A").Borders(xlEdgeRight).LineStyle = xlContinuous
@@ -334,7 +340,8 @@ Sub InitializeDesignWsGroupData(sheetName As String)
     ' Check if the worksheet exists
     If Not WorksheetExists(sheetName) Then
         ' Add the worksheet if it does not exist
-        Set ws = ActiveWorkbook.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = AddSheetOnDesignBook()
+        If ws Is Nothing Then Exit Sub
         ws.Name = sheetName
     Else
         Exit Sub
@@ -386,8 +393,8 @@ Sub InitializeDesignWsGroupData(sheetName As String)
         .Range("B1:H1").HorizontalAlignment = xlCenterAcrossSelection
         
         ' Color columns B:I, except for row 2
-        .Range("B3").Interior.Color = RGB(221, 235, 547)
-        .Range("B3:D10").Interior.Color = RGB(221, 235, 547)
+        .Range("B3").Interior.Color = RGB(221, 235, 247)
+        .Range("B3:D10").Interior.Color = RGB(221, 235, 247)
         .Columns("B:E").AutoFit
         
         .Columns("A").Borders(xlEdgeRight).LineStyle = xlContinuous
@@ -406,7 +413,8 @@ Sub InitializeDefineConnectionType(sheetName As String)
     ' Check if the worksheet exists
     If Not WorksheetExists(sheetName) Then
         ' Add the worksheet if it does not exist
-        Set ws = ActiveWorkbook.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = AddSheetOnDesignBook()
+        If ws Is Nothing Then Exit Sub
         ws.Name = sheetName
     Else
         Exit Sub
@@ -478,7 +486,8 @@ Sub InitializeDataSystem(sheetName As String)
     ' Check if the worksheet exists
     If Not WorksheetExists(sheetName) Then
         ' Add the worksheet if it does not exist
-        Set ws = ActiveWorkbook.Worksheets.Add(After:=ThisWorkbook.Sheets(ThisWorkbook.Sheets.count))
+        Set ws = AddSheetOnDesignBook()
+        If ws Is Nothing Then Exit Sub
         ws.Name = sheetName
     Else
         Exit Sub
@@ -600,8 +609,26 @@ End Sub
 
 Function WorksheetExists(sheetName As String) As Boolean
     Dim ws As Worksheet
+    Dim host As Workbook
+    Set host = DM_HostWorkbook()
+    If host Is Nothing Then Exit Function
     On Error Resume Next
-    Set ws = ActiveWorkbook.Worksheets(sheetName)
+    Set ws = host.Worksheets(sheetName)
     On Error GoTo 0
     WorksheetExists = Not ws Is Nothing
+End Function
+
+Private Function DesignBook() As Workbook
+    Set DesignBook = DM_HostWorkbook()
+    If DesignBook Is Nothing Then
+        ExplainToUser "Design Master could not find a spreadsheet to update.", _
+            "Open the design spreadsheet and click one of its sheet tabs, then run the command again. The same add-in is used for every workbook. Sheets are created in that workbook, not inside the add-in."
+    End If
+End Function
+
+Private Function AddSheetOnDesignBook() As Worksheet
+    Dim host As Workbook
+    Set host = DesignBook()
+    If host Is Nothing Then Exit Function
+    Set AddSheetOnDesignBook = host.Worksheets.Add(After:=host.Worksheets(host.Worksheets.count))
 End Function

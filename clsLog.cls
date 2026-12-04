@@ -56,6 +56,7 @@ Public Enum ErrorType
     DataSheetFormatCannotRead = 1
 End Enum
 Public Sub Class_Initialize()
+    gInLogInit = True
 
     Dim folderPath As String
     Dim filePath As String
@@ -72,8 +73,13 @@ Public Sub Class_Initialize()
         ' If the folder doesn't exist, create it
         MkDir folderPath
     End If
-    If fso.FileExists(pPath) Then GoTo ExitSub
-    Set oFile = fso.CreateTextFile(pPath)
+    If fso.FileExists(pPath) Then
+        '8 = ForAppending. Keep a live handle so CloseFile and WriteLog are safe
+        'before CreateNewFile replaces the log for the next operation.
+        Set oFile = fso.OpenTextFile(pPath, 8, True)
+    Else
+        Set oFile = fso.CreateTextFile(pPath)
+    End If
     GoTo ExitSub
     
 Err:
@@ -91,7 +97,11 @@ Err:
     Resume Next
     Exit Sub
 ExitSub:
-     mDataSheetSystem.prop("logFilePath", "path") = pPath
+    On Error Resume Next
+    mDataSheetSystem.prop("logFilePath", "path") = pPath
+    Err.Clear
+    On Error GoTo 0
+    gInLogInit = False
 End Sub
 
 Property Let path(str As String)
@@ -118,6 +128,8 @@ Public Sub CreateNewFile(isDetailMode As Boolean)
     Set fso = CreateObject("Scripting.FileSystemObject")
     
     On Error GoTo CleanCache
+    If Not oFile Is Nothing Then oFile.Close
+    Set oFile = Nothing
     Set oFile = fso.CreateTextFile(pPath)
     On Error GoTo 0
     ReDim p_iWarn(14)
@@ -126,25 +138,32 @@ Public Sub CreateNewFile(isDetailMode As Boolean)
     
     Exit Sub
 CleanCache:
-    oFile.Close
+    On Error Resume Next
+    If Not oFile Is Nothing Then oFile.Close
+    Set oFile = Nothing
     Set oFile = fso.CreateTextFile(pPath)
+    On Error GoTo 0
     Resume Next
 End Sub
 
 Public Sub WriteLogInDetailMode(sText As String)
+    If oFile Is Nothing Then Exit Sub
     If mIsDetailMode Then oFile.WriteLine sText
 End Sub
 
 Public Sub WriteLog(sText As String)
+    If oFile Is Nothing Then Exit Sub
     oFile.WriteLine sText
 End Sub
 
 Public Sub WriteLogWithTime(sText As String, Optional isAddBlankLine As Boolean = False)
+    If oFile Is Nothing Then Exit Sub
     oFile.WriteLine sText & " (Timestamp - " & Time() & ")"
     If isAddBlankLine Then oFile.WriteLine ""
 End Sub
 
 Public Sub RaiseWarning(sText As String, warningname As WarningType)
+    If oFile Is Nothing Then Exit Sub
     oFile.WriteLine "WARNING(" & warningname & "): " & sText
     p_iWarn(0) = p_iWarn(0) + 1
     p_iWarn(warningname) = p_iWarn(warningname) + 1
@@ -164,10 +183,18 @@ Public Sub DisplayLog()
     
 End Sub
 Public Sub CloseFile(Optional isShowMsgBox As Boolean = False)
-    
+    Dim warnCount As Long
+    If oFile Is Nothing Then Exit Sub
+    On Error GoTo Fail
     oFile.WriteLine vbCrLf & "Completed at " & Format(Date, "dd MMM yyyy") & "-" & Time() & vbCrLf
-    If Not p_iWarn(0) = 0 Then oFile.WriteLine "WARNING: There are " & CStr(p_iWarn(0)) & " number of warnings recorded. Please Check!"
+    On Error Resume Next
+    warnCount = p_iWarn(0)
+    On Error GoTo Fail
+    If Not warnCount = 0 Then oFile.WriteLine "WARNING: There are " & CStr(warnCount) & " number of warnings recorded. Please Check!"
     oFile.Close
+    Set oFile = Nothing
+    Exit Sub
+Fail:
     Set oFile = Nothing
     
 '    If isShowMsgBox Then
@@ -223,6 +250,7 @@ End Function
 Public Property Get numOfWarning(Optional warningname As WarningType = 0) As Long
     numOfWarning = p_iWarn(warningname)
 End Property
+
 
 
 

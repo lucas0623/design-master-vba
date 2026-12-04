@@ -57,9 +57,10 @@ Private Sub HandleDragMove(HWND As Long)
 End Sub
 
 
-Public Sub Initialize(version As String, releaseDate As String)
+Public Sub Initialize(version As String, releaseDate As String, Optional updatedBy As String = "Kinen Ma")
     Label1.caption = "Design Master " & version
-    Label2.caption = "Release Date: " & releaseDate
+    Label2.caption = "Update Date: " & releaseDate
+    Label3.caption = "Updated by " & updatedBy
 End Sub
 
 
